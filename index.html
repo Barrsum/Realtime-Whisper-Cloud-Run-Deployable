@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Whisper Transcription</title>
+    <style>
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            flex-direction: column;
+            height: 100vh;
+            margin: 0;
+            background-color: #f0f2f5;
+            color: #333;
+        }
+        .container {
+            text-align: center;
+            background: white;
+            padding: 40px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            max-width: 600px;
+            width: 90%;
+        }
+        h1 {
+            color: #1a1a1a;
+            margin-bottom: 20px;
+        }
+        #micButton {
+            width: 100px;
+            height: 100px;
+            border-radius: 50%;
+            border: none;
+            background-color: #007bff;
+            color: white;
+            cursor: pointer;
+            transition: background-color 0.3s, transform 0.2s;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        #micButton:hover {
+            background-color: #0056b3;
+        }
+        #micButton.recording {
+            background-color: #dc3545;
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0% { transform: scale(1); box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.7); }
+            70% { transform: scale(1.05); box-shadow: 0 0 0 15px rgba(220, 53, 69, 0); }
+            100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
+        }
+        .icon { font-size: 40px; }
+        #transcription {
+            margin-top: 30px;
+            padding: 20px;
+            background-color: #f8f9fa;
+            border-radius: 8px;
+            min-height: 100px;
+            text-align: left;
+            line-height: 1.6;
+            color: #495057;
+        }
+        .status {
+            margin-top: 15px;
+            font-style: italic;
+            color: #6c757d;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="container">
+        <h1>Real-Time Transcription</h1>
+        <button id="micButton">
+            <span class="icon">🎤</span>
+        </button>
+        <div class="status" id="status">Click the mic to start speaking</div>
+        <div id="transcription">
+            <p id="transcript-text"></p>
+        </div>
+    </div>
+
+        <script>
+        const micButton = document.getElementById('micButton');
+        const statusDiv = document.getElementById('status');
+        const transcriptText = document.getElementById('transcript-text');
+
+        // --- THIS URL IS CUSTOMIZED FOR YOU ---
+        const WEBSOCKET_URL = "wss://Your-cloudrun-url/ws"; 
+
+        let socket;
+        let mediaRecorder;
+        let isRecording = false;
+        let recordingInterval;
+
+        micButton.onclick = () => {
+            if (isRecording) {
+                stopRecording();
+            } else {
+                startRecording();
+            }
+        };
+
+        async function startRecording() {
+            try {
+                const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                
+                socket = new WebSocket(WEBSOCKET_URL);
+
+                socket.onopen = () => {
+                    console.log("WebSocket connection established.");
+                    statusDiv.textContent = "Connected. Speaking...";
+                    micButton.classList.add('recording');
+                    isRecording = true;
+                    transcriptText.textContent = "";
+
+                    mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' });
+
+                    mediaRecorder.ondataavailable = event => {
+                        if (event.data.size > 0 && socket.readyState === WebSocket.OPEN) {
+                            socket.send(event.data);
+                        }
+                    };
+                    
+                    // Start the first recording
+                    mediaRecorder.start();
+                    
+                    // Every 3 seconds, stop and restart the recording to send a complete chunk
+                    recordingInterval = setInterval(() => {
+                        if (mediaRecorder.state === "recording") {
+                            mediaRecorder.stop();
+                            mediaRecorder.start();
+                        }
+                    }, 3000); // Send audio every 3 seconds
+                };
+
+                socket.onmessage = event => {
+                    console.log("Received:", event.data);
+                    transcriptText.textContent += event.data;
+                };
+
+                socket.onclose = () => {
+                    console.log("WebSocket connection closed.");
+                    stopRecording();
+                };
+                
+                socket.onerror = (error) => {
+                    console.error("WebSocket Error:", error);
+                    statusDiv.textContent = "Connection error. Please try again.";
+                    stopRecording();
+                };
+
+            } catch (error) {
+                console.error("Error getting user media:", error);
+                statusDiv.textContent = "Could not access microphone. Please grant permission.";
+            }
+        }
+
+        function stopRecording() {
+            // Stop the interval
+            if (recordingInterval) {
+                clearInterval(recordingInterval);
+                recordingInterval = null;
+            }
+            if (mediaRecorder && mediaRecorder.state !== "inactive") {
+                mediaRecorder.stop();
+            }
+            if (socket && socket.readyState === WebSocket.OPEN) {
+                socket.close();
+            }
+            micButton.classList.remove('recording');
+            statusDiv.textContent = "Click the mic to start speaking";
+            isRecording = false;
+        }
+
+    </script>
+</body>
+</html>
